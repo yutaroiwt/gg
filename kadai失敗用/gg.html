@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+    <title>Document</title>
+    <link rel="icon" href="data:,">
+    <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/projapayuri/aframe-vr-kit@v0.3.0/vr-kit.js"></script>
+    <style>
+        html, body {
+            touch-action: none;
+            overscroll-behavior: none;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #hud {
+            position: fixed;
+            top: 10px;
+            left: 10px;
+            z-index: 999;
+        }
+
+        select {
+            font-size: 16px;
+            padding: 4px 8px;
+            width: 170px;
+            touch-action: auto;
+        }
+
+        .footer {
+            position: fixed;
+            bottom: 10px;
+            right: 14px;
+            z-index: 999;
+            font-size: 14px;
+        }
+
+        .footer a {
+            touch-action: auto;
+            margin-left: 8px;
+        }
+
+        .a {
+            position: fixed;
+            z-index: 999;
+            top: 12px;
+            right: 16px;
+            max-width: 55vw;
+            text-align: right;
+        }
+
+        .atext {
+            font-size: 18px;
+            color: crimson;
+            margin: 0;
+            text-shadow: 0 1px 3px rgba(255, 255, 255, 0.9);
+        }
+
+        /* スマホ・タッチ操作用バーチャルジョイスティック */
+        #joystick-zone {
+            position: fixed;
+            left: 24px;
+            bottom: 28px;
+            width: 120px;
+            height: 120px;
+            border-radius: 50%;
+            background: rgba(0, 0, 0, 0.25);
+            border: 2px solid rgba(255, 255, 255, 0.6);
+            z-index: 1000;
+            touch-action: none;
+        }
+
+        #joystick-knob {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            width: 48px;
+            height: 48px;
+            margin-left: -24px;
+            margin-top: -24px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.85);
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+            pointer-events: none;
+        }
+
+        @media (min-width: 768px) {
+            .atext {
+                font-size: 30px;
+            }
+            .a {
+                top: 15px;
+                right: 350px;
+                max-width: none;
+                text-align: left;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div id="hud">
+        <select name="" id="avatarChoice">
+            <option value="robot.glb">ロボット</option>
+            <option value="wolf.glb">狼</option>
+        </select>
+        <p id="counttext">0 / 300</p>
+        <p id="count"></p>
+
+        <div class="a">
+            <h1 id="atext" class="atext">ポイントを獲得してワープホールを出現させよう</h1>
+        </div>
+    </div>
+
+    <div id="joystick-zone" aria-label="移動パッド">
+        <div id="joystick-knob"></div>
+    </div>
+
+    <div class="footer">
+        <a href="https://poly.pizza/m/7rUkCX-AIR2">駐車場</a>
+        <a href="https://poly.pizza/m/38m6Q1H12DU">森</a>
+    </div>
+
+    <a-scene>
+        <a-sky color="lightblue"></a-sky>
+        <a-entity
+        gltf-model="Gas.glb"
+        id="map"
+        scale="15 15 15"
+        walkable
+        ></a-entity>
+
+       <a-entity
+        gltf-model="mori.glb"
+        id="map"
+        scale="40 40 40"
+        position="300 1 300"
+        walkable
+        ></a-entity>
+        <a-entity
+        gltf-model="solid.glb"
+        scale="1 1 1"
+        position="300 -3 300"
+        walkable
+        >
+        </a-entity>
+
+        <a-entity id="avatar" gltf-model="robot.glb" position="5 0.2 8" scale="0.3 0.3 0.3" avatar="
+            view:third;
+            avatarDirection:180;
+            walk: Robot_Walking;
+            idle: Robot_Wave;
+            cameraFollow:false;
+            moveSpeed: 1.9;
+            ">
+        </a-entity>
+
+        <a-entity
+        id="circle"
+        gltf-model="circle.glb"
+        position="0 0.2 -8"
+        scale="150 150 150"
+        ground="#map"
+        avatar-motion="idle:MagicCircle_Loop"
+        visible="false"
+        ></a-entity>
+        <a-entity
+        id="circle2"
+        gltf-model="circle.glb"
+        position="300 -3.5 300"
+        scale="5 5 5"
+        ground="#map"
+        avatar-motion="idle:MagicCircle_Loop"
+        visible="false"
+        ></a-entity>
+    </a-scene>
+
+    <script>
+        const scene = document.querySelector("a-scene");
+        const avatar = document.getElementById("avatar");
+        const avatarChoice = document.getElementById("avatarChoice");
+        const horseSound = new Audio("horseSound.mp3");
+        const atext = document.getElementById("atext");
+
+        // --- スマホ・タッチ操作用ジョイスティック & 視点回転 ---
+        const joyZone = document.getElementById("joystick-zone");
+        const joyKnob = document.getElementById("joystick-knob");
+        let joyTouchId = null;
+        let joyVector = { x: 0, y: 0 }; // x: 左右(-1〜1), y: 前後(-1〜1, 上が+1)
+        const maxJoyRadius = 36;
+
+        function updateJoystick(clientX, clientY) {
+            const rect = joyZone.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            let dx = clientX - centerX;
+            let dy = clientY - centerY;
+            const dist = Math.hypot(dx, dy);
+
+            if (dist > maxJoyRadius) {
+                dx = (dx / dist) * maxJoyRadius;
+                dy = (dy / dist) * maxJoyRadius;
+            }
+
+            joyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+            joyVector.x = dx / maxJoyRadius;
+            joyVector.y = -dy / maxJoyRadius;
+        }
+
+        function resetJoystick() {
+            joyTouchId = null;
+            joyVector.x = 0;
+            joyVector.y = 0;
+            joyKnob.style.transform = "translate(0px, 0px)";
+        }
+
+        joyZone.addEventListener("touchstart", (e) => {
+            const touch = e.changedTouches[0];
+            joyTouchId = touch.identifier;
+            updateJoystick(touch.clientX, touch.clientY);
+            e.preventDefault();
+        }, { passive: false });
+
+        joyZone.addEventListener("touchmove", (e) => {
+            for (const touch of e.changedTouches) {
+                if (touch.identifier === joyTouchId) {
+                    updateJoystick(touch.clientX, touch.clientY);
+                    e.preventDefault();
+                    break;
+                }
+            }
+        }, { passive: false });
+
+        joyZone.addEventListener("touchend", (e) => {
+            for (const touch of e.changedTouches) {
+                if (touch.identifier === joyTouchId) {
+                    resetJoystick();
+                    break;
+                }
+            }
+        });
+
+        joyZone.addEventListener("touchcancel", resetJoystick);
+
+        // 画面ドラッグでの視点回転
+        let lookTouchId = null;
+        let lastLookX = 0;
+        let lastLookY = 0;
+
+        window.addEventListener("touchstart", (e) => {
+            if (e.target.closest("#joystick-zone, select, a")) return;
+            const touch = e.changedTouches[0];
+            lookTouchId = touch.identifier;
+            lastLookX = touch.clientX;
+            lastLookY = touch.clientY;
+        }, { passive: true });
+
+        window.addEventListener("touchmove", (e) => {
+            if (lookTouchId === null) return;
+            for (const touch of e.changedTouches) {
+                if (touch.identifier === lookTouchId) {
+                    const dx = touch.clientX - lastLookX;
+                    const dy = touch.clientY - lastLookY;
+                    lastLookX = touch.clientX;
+                    lastLookY = touch.clientY;
+
+                    const cam = scene.camera ? scene.camera.el : document.querySelector("[camera]");
+                    if (cam) {
+                        const rot = cam.getAttribute("rotation");
+                        if (rot) {
+                            const nextPitch = Math.max(-80, Math.min(80, rot.x - dy * 0.25));
+                            const nextYaw = rot.y - dx * 0.3;
+                            cam.setAttribute("rotation", { x: nextPitch, y: nextYaw, z: rot.z });
+                        }
+                    }
+                    break;
+                }
+            }
+        }, { passive: true });
+
+        window.addEventListener("touchend", (e) => {
+            for (const touch of e.changedTouches) {
+                if (touch.identifier === lookTouchId) {
+                    lookTouchId = null;
+                    break;
+                }
+            }
+        });
+
+        // ジョイスティック入力をアバター移動に反映
+        function applyTouchMove() {
+            if (!avatar || !avatar.components || !avatar.components.avatar) return;
+            const ctrl = avatar.components.avatar.controls;
+            if (!ctrl || !ctrl.player) return;
+
+            const deadzone = 0.15;
+            const vx = Math.abs(joyVector.x) > deadzone ? joyVector.x : 0;
+            const vy = Math.abs(joyVector.y) > deadzone ? joyVector.y : 0;
+
+            if (vx !== 0 || vy !== 0) {
+                const moveSpeed = 0.12;
+                const pos = ctrl.player.getAttribute("position");
+                const cam = scene.camera ? scene.camera.el : document.querySelector("[camera]");
+                const yawRad = cam ? THREE.MathUtils.degToRad(cam.getAttribute("rotation").y) : 0;
+
+                const forwardX = -Math.sin(yawRad);
+                const forwardZ = -Math.cos(yawRad);
+                const rightX = Math.cos(yawRad);
+                const rightZ = -Math.sin(yawRad);
+
+                const moveX = (forwardX * vy + rightX * vx) * moveSpeed;
+                const moveZ = (forwardZ * vy + rightZ * vx) * moveSpeed;
+
+                ctrl.player.setAttribute("position", {
+                    x: pos.x + moveX,
+                    y: pos.y,
+                    z: pos.z + moveZ
+                });
+
+                const angleDeg = THREE.MathUtils.radToDeg(Math.atan2(moveX, moveZ));
+                avatar.setAttribute("rotation", `0 ${angleDeg} 0`);
+                const walkAnim = avatarChoice.value === "wolf.glb" ? "Gallop" : "Robot_Walking";
+                avatar.setAttribute("avatar-motion", "walk", walkAnim);
+            }
+        }
+        setInterval(applyTouchMove, 16);
+
+        function checkHorse(){
+            if(typeof horse !== "undefined" && isNear(avatar, horse, 2.5)){
+                horse.setAttribute("avatar-motion","idle","Gallop_Jump");
+                horseSound.play();
+            }else if(typeof horse !== "undefined"){
+                horse.setAttribute("avatar-motion","idle","Idel");
+            }
+        }
+        setInterval(checkHorse,100);
+
+        function changeAvatar() {
+            if (avatarChoice.value === "wolf.glb") {
+                avatar.setAttribute("gltf-model", avatarChoice.value);
+                avatar.setAttribute("scale", "0.5 0.5 0.5");
+                avatar.setAttribute(
+                    "avatar-motion", {
+                    walk: "Gallop",
+                    idle: "Idle"
+                })
+            }
+
+            if (avatarChoice.value === "robot.glb") {
+                avatar.setAttribute("gltf-model", avatarChoice.value);
+                avatar.setAttribute("scale", "0.3 0.3 0.3");
+                avatar.setAttribute(
+                    "avatar-motion", {
+                    walk: "Robot_Walking",
+                    idle: "Robot_Wave"
+                })
+            }
+        }
+        avatarChoice.addEventListener("change", changeAvatar);
+
+        const count = document.getElementById("count");
+        const counttext = document.getElementById("counttext");
+        const clearSound = new Audio("clear.mp3");
+        const getBoxSound = new Audio("g.mp3");
+        const circle = document.getElementById("circle");
+        const circle2 = document.getElementById("circle2");
+        const warpSound = new Audio("warpSound.mp3");
+        const ome = new Audio("ome.mp3");
+        const an = new Audio("an.mp3");
+        const re = new Audio("re.mp3");
+        const tu = new Audio("tu.mp3");
+
+        const regularSounds = [getBoxSound, re, ome, tu];
+        const colorList = ["red", "gold", "blue", "green", "purple", "orange", "cyan", "pink", "yellow", "lime"];
+        const totalBoxes = 300;
+        const goalPoints = 300;
+
+        const boxes = [];
+        let regularIndex = 0;
+
+        // 付近に300個のボックスを配置
+        for (let idx = 0; idx < totalBoxes; idx++) {
+            const boxNum = idx + 1;
+            const angle = idx * 2.39996;
+            const radius = 3 + Math.sqrt(idx / totalBoxes) * 52;
+            const x = Math.round((Math.cos(angle) * radius + 4) * 10) / 10;
+            const z = Math.round((Math.sin(angle) * radius + 6) * 10) / 10;
+
+            const boxEl = document.createElement("a-box");
+            boxEl.setAttribute("id", "box" + boxNum);
+            boxEl.setAttribute("color", colorList[idx % colorList.length]);
+            boxEl.setAttribute("position", x + " 1 " + z);
+            boxEl.setAttribute("solid", "");
+            scene.appendChild(boxEl);
+
+            let boxSound;
+            if (boxNum % 20 === 0) {
+                boxSound = an;
+            } else {
+                boxSound = regularSounds[regularIndex % regularSounds.length];
+                regularIndex++;
+            }
+
+            boxes.push({
+                el: boxEl,
+                sound: boxSound,
+                active: true,
+                points: 1
+            });
+        }
+
+        let i = 0;
+        let c = 0;
+        let musiccount = 0;
+        let circleAru = false;
+        let circle2Aru = false;
+
+        function checkBox(){
+            for (const item of boxes) {
+                if (item.active === true && isNear(avatar, item.el, 1.5)) {
+                    item.el.setAttribute("visible", false);
+                    item.active = false;
+                    item.sound.play();
+                    i = i + item.points;
+                    counttext.textContent = i + " / " + goalPoints;
+                }
+            }
+
+            if(i >= goalPoints){
+                circle.setAttribute("visible",true);
+                circleAru = true;
+                atext.textContent = "サークルの真ん中に移動して森へワープしよう！";
+            }
+
+            if (i >= goalPoints && musiccount == 0){
+                c = c+1;
+                count.textContent = "クリア";
+                clearSound.play();
+                musiccount = 1;
+                circle2.setAttribute("visible",true);
+                circle.setAttribute("visible",false);
+                circle2Aru = true;
+                circleAru = false;
+                atext.textContent = "おめでとう!もう一度遊ぶ場合はワープポイントに入り、リセットしてね";
+            }
+        }
+
+        setInterval(checkBox, 10);
+
+        function checkWarp(){
+            if( circleAru == true && isNear(avatar,circle,5)){
+                const player = avatar.components.avatar.controls.player;
+                player.setAttribute("position","300 -3.5 300");
+                warpSound.play();
+            }
+            if (circle2Aru == true && isNear(avatar,circle2,5)){
+                const player = avatar.components.avatar.controls.player;
+                player.setAttribute("position","0 0.2 -8");
+                i = 0;
+                musiccount = 0;
+                counttext.textContent = i + " / " + goalPoints;
+                count.textContent = "";
+                circle.setAttribute("visible",false);
+                circle2.setAttribute("visible",false);
+                circleAru = false;
+                circle2Aru = false;
+
+                for (const item of boxes) {
+                    item.active = true;
+                    item.el.setAttribute("visible", true);
+                }
+
+                atext.textContent = "ポイントを獲得してワープポイント出現させよう";
+                warpSound.play();
+            }
+        }
+        setInterval(checkWarp,100);
+    </script>
+</body>
+
+</html>
